@@ -166,8 +166,17 @@ jobs:
           docker pull ghcr.io/zaproxy/zaproxy:stable
           docker network create --internal coach-audit-net
           docker run -d --name coach-audit-db --network coach-audit-net -e POSTGRES_USER=coach_audit -e POSTGRES_PASSWORD=coach_audit_only -e POSTGRES_DB=coach_audit postgres:16-alpine >/dev/null
-          for i in $(seq 1 40); do if docker exec coach-audit-db pg_isready -U coach_audit -d coach_audit >/dev/null 2>&1; then break; fi; sleep 1; done
-          docker exec coach-audit-db pg_isready -U coach_audit -d coach_audit
+          ready=0
+          for i in $(seq 1 60); do
+            # The temporary init server accepts Unix sockets before the final TCP server starts.
+            if docker exec -e PGPASSWORD=coach_audit_only coach-audit-db psql -h 127.0.0.1 -U coach_audit -d coach_audit -Atc 'SELECT 1' 2>/dev/null | grep -qx 1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1 || { echo 'Disposable PostgreSQL did not become ready over TCP'; exit 1; }
+          echo 'Disposable PostgreSQL TCP readiness confirmed'
           env | grep -E '^(COACH_ISOLATED_AUDIT|DATABASE_URL|NEXTAUTH_URL|NEXTAUTH_SECRET|GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|OPENAI_API_KEY|STRIPE_SECRET_KEY|STRIPE_WEBHOOK_SECRET|STRIPE_PRICE_ID)=' > "$RUNNER_TEMP/coach-audit.env"
           docker run --rm --network coach-audit-net --env-file "$RUNNER_TEMP/coach-audit.env" -v "$PWD:/app" -w /app node:24-bookworm node node_modules/prisma/build/index.js db push >/dev/null
           docker exec -i coach-audit-db psql -v ON_ERROR_STOP=1 -U coach_audit -d coach_audit <<'SQL'
