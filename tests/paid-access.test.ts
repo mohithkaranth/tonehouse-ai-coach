@@ -80,12 +80,19 @@ describe("paid routes", () => {
   it.each(["active", "trialing", "beta"])("returns a plan for %s access", async (membership) => {
     mocks.session.mockResolvedValue({ user: { email: "student@example.com" } });
     if (membership === "beta") mocks.betaUser.mockResolvedValue({ id: "beta" });
-    else mocks.user.mockResolvedValue({ subscription: { status: membership } });
+    else mocks.user.mockResolvedValue({ subscription: { status: membership, currentPeriodEnd: new Date(Date.now()+3600000), trialEnd: new Date(Date.now()+3600000) } });
 
     const response = await coach(coachRequest());
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, plan: { focusMetric: "Steady tempo" } });
     expect(mocks.rateLimit).toHaveBeenCalledWith("student@example.com", "coach");
+  });
+
+  it.each(["active","trialing"])("denies an expired %s record even if the webhook is stale",async status=>{
+    mocks.session.mockResolvedValue({user:{email:"student@example.com"}});
+    mocks.user.mockResolvedValue({subscription:{status,currentPeriodEnd:new Date(Date.now()-3600000),trialEnd:new Date(Date.now()-3600000)}});
+    expect((await coach(coachRequest())).status).toBe(403);
+    expect(mocks.generate).not.toHaveBeenCalled();
   });
 
   it("preserves the legacy sheet format and shares the same rate-limit scope", async () => {
@@ -108,7 +115,7 @@ describe("paid routes", () => {
 
   it("returns 429 without calling providers when a member has hit their limit", async () => {
     mocks.session.mockResolvedValue({ user: { email: "student@example.com" } });
-    mocks.user.mockResolvedValue({ subscription: { status: "active" } });
+    mocks.user.mockResolvedValue({ subscription: { status: "active", currentPeriodEnd: new Date(Date.now()+3600000), trialEnd: null } });
     mocks.rateLimit.mockResolvedValue(Response.json({ error: "Limited" }, { status: 429 }));
 
     expect((await coach(coachRequest())).status).toBe(429);

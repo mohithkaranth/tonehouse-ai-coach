@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { subscriptionGrantsAccess } from "@/lib/subscription-access";
+import { currentSubscriptionGrantsAccess } from "@/lib/subscription-access";
 
 export async function getMembership(email: string) {
   const [betaUser, user] = await Promise.all([
@@ -22,7 +22,7 @@ export async function getMembership(email: string) {
   return {
     user,
     isBeta: Boolean(betaUser),
-    hasFullAccess: Boolean(betaUser) || subscriptionGrantsAccess(user?.subscription?.status),
+    hasFullAccess: Boolean(betaUser) || currentSubscriptionGrantsAccess(user?.subscription),
   };
 }
 
