@@ -1,5 +1,5 @@
-const http=require('node:http');
-const assert=require('node:assert/strict');
+import http from 'node:http';
+import assert from 'node:assert/strict';
 http.createServer(async(req,res)=>{
  try{
   if(req.method!=='POST'||req.url!=='/v1/responses')throw Error('unexpected provider operation');

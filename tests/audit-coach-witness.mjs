@@ -1,6 +1,6 @@
-const fs=require('node:fs');
-const crypto=require('node:crypto');
-const http=require('node:http');
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import http from 'node:http';
 const paths=new Set(['/coach','/billing','/lessons','/ear-training','/api/me']);
 const original=http.Server.prototype.emit;
 http.Server.prototype.emit=function(event,...args){

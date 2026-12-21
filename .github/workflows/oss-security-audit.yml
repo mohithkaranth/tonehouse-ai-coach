@@ -191,8 +191,8 @@ jobs:
           SQL
           mkdir -p "$RUNNER_TEMP/coach-witness"
           chmod 777 "$RUNNER_TEMP/coach-witness"
-          docker run -d --name coach-audit-provider --network coach-audit-net -v "$PWD:/app:ro" -w /app node:24-bookworm node tests/audit-coach-provider.cjs >/dev/null
-          docker run -d --name coach-audit-app --network coach-audit-net --env-file "$RUNNER_TEMP/coach-audit.env" -e NODE_OPTIONS=--require=/app/tests/audit-coach-witness.cjs -v "$PWD:/app" -v "$RUNNER_TEMP/coach-witness:/audit-witness:rw" -w /app node:24-bookworm node node_modules/next/dist/bin/next start --hostname 0.0.0.0 >/dev/null
+          docker run -d --name coach-audit-provider --network coach-audit-net -v "$PWD:/app:ro" -w /app node:24-bookworm node tests/audit-coach-provider.mjs >/dev/null
+          docker run -d --name coach-audit-app --network coach-audit-net --env-file "$RUNNER_TEMP/coach-audit.env" -e NODE_OPTIONS=--import=/app/tests/audit-coach-witness.mjs -v "$PWD:/app" -v "$RUNNER_TEMP/coach-witness:/audit-witness:rw" -w /app node:24-bookworm node node_modules/next/dist/bin/next start --hostname 0.0.0.0 >/dev/null
           docker run --rm --network coach-audit-net node:24-bookworm node -e 'async function main(){for(let i=0;i<40;i++){try{if((await fetch("http://coach-audit-app:3000/signin")).status===200)return;}catch{} await new Promise(r=>setTimeout(r,1000));}process.exit(1)}main()'
       - name: Run database-backed concurrency and billing-lock regression tests
         if: always() && steps.isolated.outcome == 'success'
