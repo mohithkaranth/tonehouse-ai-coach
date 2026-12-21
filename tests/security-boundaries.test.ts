@@ -5,7 +5,7 @@ import { isSameCoachOrigin, readBoundedBody } from "@/lib/request-security";
 
 describe("security boundaries", () => {
   it("verifies remote database certificates regardless of weaker URL options", () => {
-    const prod = {NODE_ENV:"production", VERCEL:"1"};
+    const prod = {NODE_ENV:"production", VERCEL:"1"} as const;
     const config = databaseConfig("postgresql://user:pass@db.example/database?sslmode=disable&uselibpqcompat=true", prod);
     expect(config.ssl).toEqual({rejectUnauthorized:true});
     expect(new URL(config.connectionString).searchParams.has("sslmode")).toBe(false);
