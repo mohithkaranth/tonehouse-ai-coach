@@ -1,12 +1,13 @@
 import OpenAI from "openai";
+import { readBoundedBody } from "./request-security";
 import { zodTextFormat } from "openai/helpers/zod";
 import { coachInputSchema, generatedPlanSchema, validatePracticePlan, type CoachInput } from "./coach-plan";
 import { buildCoachPrompt } from "./prompts";
 import { coachModeLabels } from "./coach-mode";
 
 export async function readCoachInput(request: Request, defaultInstrument: "Guitar" | "Drums") {
-  const raw = await request.text();
-  if (raw.length > 12000) return null;
+  const raw = await readBoundedBody(request, 12000);
+  if (raw === null) return null;
   try {
     const data: unknown = JSON.parse(raw);
     if (!data || typeof data !== "object" || Array.isArray(data)) return null;

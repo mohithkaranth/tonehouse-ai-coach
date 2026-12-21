@@ -34,6 +34,7 @@ import { requirePaidPage } from "@/lib/getUserAccessLevel";
 function coachRequest() {
   return new Request("http://localhost/api/coach", {
     method: "POST",
+    headers: { Origin: "http://localhost" },
     body: JSON.stringify({ daysPerWeek: 1, timePerDay: "10 minutes" }),
   });
 }
@@ -41,6 +42,7 @@ function coachRequest() {
 describe("paid routes", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubEnv("NEXTAUTH_URL", "http://localhost");
     mocks.betaUser.mockResolvedValue(null);
     mocks.user.mockResolvedValue(null);
     mocks.search.mockResolvedValue([]);
@@ -94,6 +96,14 @@ describe("paid routes", () => {
     expect(await response.json()).toMatchObject({ text: expect.stringContaining("Drums"), videos: expect.any(Array) });
     expect(mocks.rateLimit).toHaveBeenCalledWith("student@example.com", "coach");
     expect(mocks.search).not.toHaveBeenCalled();
+  });
+
+  it("rejects a cross-origin paid request without calling providers", async () => {
+    mocks.session.mockResolvedValue({ user: { email: "student@example.com" } });
+    mocks.betaUser.mockResolvedValue({ id: "beta" });
+    const request = new Request("http://localhost/api/coach", { method: "POST", headers: { Origin: "https://different.example" }, body: "{}" });
+    expect((await coach(request)).status).toBe(403);
+    expect(mocks.generate).not.toHaveBeenCalled();
   });
 
   it("returns 429 without calling providers when a member has hit their limit", async () => {

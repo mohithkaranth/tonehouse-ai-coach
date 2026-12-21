@@ -75,7 +75,7 @@ jobs:
                       counts=collections.Counter(x.get('extra',{}).get('severity','UNKNOWN') for x in rows)
                       print(name,dict(counts),'scanner errors:',len(errors))
                       failed |= bool(rows or errors)
-                      findings[name]=[{'rule':x.get('check_id'),'path':x.get('path'),'line':x.get('start',{}).get('line'),'severity':x.get('extra',{}).get('severity')} for x in rows]
+                      findings[name]={'results':[{'rule':x.get('check_id'),'path':x.get('path'),'line':x.get('start',{}).get('line'),'severity':x.get('extra',{}).get('severity')} for x in rows],'errors':[{'type':e.get('type'),'path':e.get('path'),'message':str(e.get('message',''))[:500]} for e in errors]}
                   elif name=='gitleaks':
                       if not isinstance(d,list): raise ValueError()
                       print(name,'findings:',len(d)); failed |= bool(d)
@@ -106,6 +106,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
+      COACH_ISOLATED_AUDIT: "1"
       DATABASE_URL: postgresql://coach_audit:coach_audit_only@coach-audit-db:5432/coach_audit?sslmode=disable
       NEXTAUTH_URL: http://coach-audit-app:3000
       NEXTAUTH_SECRET: synthetic-coach-audit-session-secret-not-production
@@ -125,6 +126,7 @@ jobs:
       - name: Inventory application routes
         run: git ls-files 'app/**/route.ts' 'app/**/page.tsx' 'tests/**' 'lib/**' | head -300
       - name: Install committed dependencies
+        id: install
         run: npm ci --ignore-scripts
       - name: npm dependency audit
         shell: bash
@@ -141,6 +143,7 @@ jobs:
           rm -rf "$out"
           exit "$rc"
       - name: Generate Prisma client, run regression and type/lint checks
+        if: always() && steps.install.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -149,8 +152,12 @@ jobs:
           npm exec -- tsc --noEmit
           npm run lint
       - name: Build application with synthetic settings
+        if: always() && steps.install.outcome == 'success'
+        id: build
         run: npm run build
       - name: Start disposable app and database on egress-blocked network
+        if: always() && steps.build.outcome == 'success'
+        id: isolated
         shell: bash
         run: |
           set -euo pipefail
@@ -161,7 +168,7 @@ jobs:
           docker run -d --name coach-audit-db --network coach-audit-net -e POSTGRES_USER=coach_audit -e POSTGRES_PASSWORD=coach_audit_only -e POSTGRES_DB=coach_audit postgres:16-alpine >/dev/null
           for i in $(seq 1 40); do if docker exec coach-audit-db pg_isready -U coach_audit -d coach_audit >/dev/null 2>&1; then break; fi; sleep 1; done
           docker exec coach-audit-db pg_isready -U coach_audit -d coach_audit
-          env | grep -E '^(DATABASE_URL|NEXTAUTH_URL|NEXTAUTH_SECRET|GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|OPENAI_API_KEY|STRIPE_SECRET_KEY|STRIPE_WEBHOOK_SECRET|STRIPE_PRICE_ID)=' > "$RUNNER_TEMP/coach-audit.env"
+          env | grep -E '^(COACH_ISOLATED_AUDIT|DATABASE_URL|NEXTAUTH_URL|NEXTAUTH_SECRET|GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|OPENAI_API_KEY|STRIPE_SECRET_KEY|STRIPE_WEBHOOK_SECRET|STRIPE_PRICE_ID)=' > "$RUNNER_TEMP/coach-audit.env"
           docker run --rm --network coach-audit-net --env-file "$RUNNER_TEMP/coach-audit.env" -v "$PWD:/app" -w /app node:24-bookworm node node_modules/prisma/build/index.js db push >/dev/null
           docker exec -i coach-audit-db psql -v ON_ERROR_STOP=1 -U coach_audit -d coach_audit <<'SQL'
           INSERT INTO "User" ("id","email","name") VALUES ('audit_unpaid','unpaid@example.invalid','Synthetic Unpaid'),('audit_paid','paid@example.invalid','Synthetic Paid');
@@ -170,6 +177,7 @@ jobs:
           docker run -d --name coach-audit-app --network coach-audit-net --env-file "$RUNNER_TEMP/coach-audit.env" -v "$PWD:/app" -w /app node:24-bookworm node node_modules/next/dist/bin/next start --hostname 0.0.0.0 >/dev/null
           docker run --rm --network coach-audit-net node:24-bookworm node -e 'async function main(){for(let i=0;i<40;i++){try{if((await fetch("http://coach-audit-app:3000/signin")).status===200)return;}catch{} await new Promise(r=>setTimeout(r,1000));}process.exit(1)}main()'
       - name: Synthetic session, membership and billing boundary controls
+        if: always() && steps.isolated.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -192,6 +200,8 @@ jobs:
               assert.equal((await u.json()).isBeta,false);assert.equal((await p.json()).isBeta,true);
               stage='paid feature enforcement';assert.equal((await call('/api/coach',{cookie:unpaid,method:'POST',body:'{}'})).status,403);
               assert.equal((await call('/api/coach',{cookie:paid,method:'POST',body:'null'})).status,400);
+              stage='cross-origin paid and billing controls';
+              for(const path of ['/api/coach','/api/sheet','/api/stripe/checkout','/api/stripe/portal'])assert.equal((await call(path,{cookie:paid,method:'POST',body:'{}',headers:{Origin:'https://other.example'}})).status,403);
               stage='webhook signature';assert.equal((await call('/api/stripe/webhook',{method:'POST',body:'{}'})).status,400);
               assert.equal((await call('/api/stripe/webhook',{method:'POST',body:'{}',headers:{'stripe-signature':'invalid'}})).status,400);
               console.log('Synthetic session, membership and billing controls passed');

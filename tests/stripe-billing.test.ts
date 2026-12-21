@@ -48,6 +48,10 @@ function subscription(id: string, status: Stripe.Subscription.Status, created: n
   } as Stripe.Subscription;
 }
 
+function checkoutRequest() {
+  return new Request("http://localhost/api/stripe/checkout", {method: "POST", headers: {Origin: "http://localhost"}});
+}
+
 function stripeRequest() {
   return new Request("http://localhost/api/stripe/webhook", {
     method: "POST", headers: { "stripe-signature": "signature" }, body: "{}",
@@ -57,6 +61,7 @@ function stripeRequest() {
 describe("Stripe subscriptions", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubEnv("NEXTAUTH_URL", "http://localhost");
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", "test");
     vi.stubEnv("STRIPE_SECRET_KEY", "test");
     vi.stubEnv("STRIPE_PRICE_ID", "price_test");
@@ -92,7 +97,7 @@ describe("Stripe subscriptions", () => {
     mocks.account.mockResolvedValue({ id: "member", stripeCustomerId: "cus_123" });
     mocks.subscriptionList.mockReturnValue([subscription("sub_current", "trialing", 200)]);
 
-    expect((await checkout()).status).toBe(409);
+    expect((await checkout(checkoutRequest())).status).toBe(409);
     expect(mocks.createCheckout).not.toHaveBeenCalled();
   });
 
@@ -103,7 +108,7 @@ describe("Stripe subscriptions", () => {
     mocks.subscriptionList.mockReturnValue([]);
     mocks.listCheckout.mockReturnValue([{ mode: "subscription", url: "https://checkout.stripe.com/open" }]);
 
-    expect(await (await checkout()).json()).toEqual({ url: "https://checkout.stripe.com/open" });
+    expect(await (await checkout(checkoutRequest())).json()).toEqual({ url: "https://checkout.stripe.com/open" });
     expect(mocks.createCheckout).not.toHaveBeenCalled();
   });
 

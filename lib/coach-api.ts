@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isSameCoachOrigin } from "./request-security";
 import { checkRateLimit } from "./api-rate-limit";
 import { generatePracticePlan, readCoachInput } from "./coach-generation";
 import { planToMarkdown } from "./coach-markdown";
@@ -10,6 +11,7 @@ export async function handleCoachRequest(request: Request, legacySheet = false) 
   try {
     const access = await requirePaidApi();
     if (access.response) return access.response;
+    if (!isSameCoachOrigin(request)) return NextResponse.json({ error: "Open Coach to continue." }, { status: 403 });
 
     const input = await readCoachInput(request, legacySheet ? "Drums" : "Guitar");
     if (!input) {

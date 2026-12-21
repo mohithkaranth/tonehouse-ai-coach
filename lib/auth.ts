@@ -13,8 +13,8 @@ export const authOptions: NextAuthOptions = {
     signIn: "/signin",
   },
   callbacks: {
-    async signIn({ user }) {
-      if (!user.email) return false;
+    async signIn({ user, account, profile }) {
+      if (account?.provider !== "google" || !user.email || !profile || !("email_verified" in profile) || profile.email_verified !== true) return false;
 
       await prisma.user.upsert({
         where: { email: user.email },
