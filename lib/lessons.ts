@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { pathToFileURL } from "node:url";
 
 const lessonsDir = path.join(process.cwd(), "data", "lessons");
 
@@ -22,19 +23,29 @@ function parseLessonNumber(id: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+// Only enumerated regular lesson files are eligible; reject directories,
+// symlinks and path separators rather than resolving caller-supplied paths.
+const lessonName = /^lesson-\d+\.json$/;
+function lessonFiles() {
+  if (!fs.existsSync(lessonsDir)) return [];
+  return fs.readdirSync(lessonsDir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && lessonName.test(entry.name))
+    .map(entry => entry.name);
+}
+function readLessonFile(name: string): Lesson {
+  if (!lessonName.test(name)) throw new Error("Invalid lesson file.");
+  const base = pathToFileURL(lessonsDir + path.sep);
+  return JSON.parse(fs.readFileSync(new URL(encodeURIComponent(name), base), "utf-8"));
+}
 export function getLesson(id: string): Lesson {
-  const filePath = path.join(lessonsDir, `${id}.json`);
-  if (!fs.existsSync(filePath)) throw new Error(`Lesson not found: ${id}`);
-  return JSON.parse(fs.readFileSync(filePath, "utf-8"));
+  if (!/^lesson-\d+$/.test(id)) throw new Error("Invalid lesson identifier.");
+  const name = `${id}.json`;
+  if (!lessonFiles().includes(name)) throw new Error("Lesson not found.");
+  return readLessonFile(name);
 }
 
 export function listLessons(): Lesson[] {
-  if (!fs.existsSync(lessonsDir)) return [];
-
-  const lessons: Lesson[] = fs
-    .readdirSync(lessonsDir)
-    .filter((f) => f.toLowerCase().endsWith(".json"))
-    .map((f) => JSON.parse(fs.readFileSync(path.join(lessonsDir, f), "utf-8")));
+  const lessons = lessonFiles().map(readLessonFile);
 
   lessons.sort((a, b) => {
     // 1) order (if present)

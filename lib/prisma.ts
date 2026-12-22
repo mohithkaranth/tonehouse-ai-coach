@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
+import { databaseConfig } from "./database-config";
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
@@ -12,10 +13,7 @@ function makeClient() {
     throw new Error("DATABASE_URL is missing. Check .env.local / Vercel env vars.");
   }
 
-  const pool = new Pool({
-    connectionString,
-    ssl: { rejectUnauthorized: false },
-  });
+  const pool = new Pool(databaseConfig(connectionString));
 
   return new PrismaClient({
     adapter: new PrismaPg(pool),

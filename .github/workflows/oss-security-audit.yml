@@ -1,0 +1,322 @@
+name: Coach isolated security validation
+on:
+  push:
+    branches: [security/oss-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: coach-security-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  AUDIT_CERT: |
+    -----BEGIN CERTIFICATE-----
+    MIIERzCCAq+gAwIBAgIUNag8oRV7/4gzgmw92ExwPO6U4UgwDQYJKoZIhvcNAQEL
+    BQAwMzExMC8GA1UEAwwoVG9uZWhvdXNlIENvYWNoIGlzb2xhdGVkIHNlY3VyaXR5
+    IHRyaWFnZTAeFw0yNjEyMjEwODQ1MzRaFw0yNzAxMDQwODQ1MzRaMDMxMTAvBgNV
+    BAMMKFRvbmVob3VzZSBDb2FjaCBpc29sYXRlZCBzZWN1cml0eSB0cmlhZ2UwggGi
+    MA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQC+TTyEG6fNQGCRvbSd4xWJORrb
+    BU29ViDLpiK4ezj1RkYdnk5VILAJXg4aOilibj/8jrNGboRJ3aanJ6fl0kZmRvFg
+    wwsRahdLmPdTEiamO28ksaJpZwed5jggkiwgOr5kUAsPlI3geVfcPdsZ/YEsM0C6
+    IFabZ05XhCoyQbp1DC5Y3F+1bFKtZATxxeivX6tVXWTNkqA7bQPfuvCXVFNHFSoa
+    EQ6NK+GDBlZ2wVRHrvLQ7jk+lvJzRheDGaAWsyQSp42kGRtHR+pt8NNn/0FJszk5
+    kOGj8cVMQyDuI3PUOHkwQ+NwxXH15UiYPrmy/HWBpMnciDuiVmwGuyq1UlMU/HKc
+    O92q74OHa3kRDcmNbJQCGsTNHragQQvSJxFyCKhUCK2r0WPu0T51qTBo98INrgI0
+    K0W+xgHNNMNgnuquV9b5nIQsvO/OaOss4dnfO9PJtypAvA/DC1e64iDWZjG0iJUh
+    wJLwAqqrrUSHJbvO3P+aFn6QxaWGBqvDQeKCLJ8CAwEAAaNTMFEwHQYDVR0OBBYE
+    FLCl5whMaS2YrxsPbT5ppGvCi0NhMB8GA1UdIwQYMBaAFLCl5whMaS2YrxsPbT5p
+    pGvCi0NhMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBABuqQoj1
+    +C+yi58/IfMZiyix2rdGPAVi2nLX6f6D0rf/PmG6GG8Ge2jOZ4Q5jidmsmklfiB9
+    gVJCpY71LoN5CjMwX5M6Vzqx+VFYp0VHG+q1/iqd503mj8tOPUfmVt2sXuThwryk
+    aWl0uYzwXS1hr+A5sfCiaVlXUOxVkyK/L7pw4N+fgM1eZSEZt4cF14Zyf/wUi8n/
+    P7YX+EzpPdn9DYF0mTkbJghjjSLCB7blBFvVHcbzHdph4eld1qI+Gkf9BNouujvZ
+    PuP8/K6gH5mFrUrSfGUqFazff0v7wxHHzHKqC0BCfow5UpeMZHmq0ZfMLl5XBuQ2
+    fNT5mK/9RNNbqJaGIO8ApDUTg4djEZP2Ul+ipqYtOqdaZko5q4oBKE2xQvtklgVT
+    l2bKpq2rhm6Rrx904sylkFqfWIk+VGTLe2QitvEK+nE4zrTGm0wlW4LJcCTH4Cnw
+    2rKOr3lAwe7wcFqFL11qq6cguFspt9a0DrG+bW9NbPcWaGrO5LyiQmZmfg==
+    -----END CERTIFICATE-----
+jobs:
+  static-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open source security scans (private detailed triage)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/coach-static"
+          mkdir -p "$out"
+          chmod 777 "$out"
+          rc=0
+          docker run --rm -v "$PWD:/src:ro" -v "$out:/reports" semgrep/semgrep semgrep scan --config p/default --metrics off --json --output /reports/semgrep.json /src/app /src/lib /src/proxy.ts >"$out/semgrep.log" 2>&1 || rc=$?
+          echo "Semgrep process status: $rc"
+          rc=0
+          docker run --rm -v "$PWD:/repo:ro" -v "$out:/reports" zricethezav/gitleaks git /repo --redact=100 --report-format json --report-path /reports/gitleaks.json >"$out/gitleaks.log" 2>&1 || rc=$?
+          echo "Gitleaks process status: $rc"
+          rc=0
+          docker run --rm -v "$PWD:/repo:ro" -v "$out:/reports" aquasec/trivy fs --scanners vuln,misconfig --skip-dirs node_modules --format json --output /reports/trivy.json /repo >"$out/trivy.log" 2>&1 || rc=$?
+          echo "Trivy process status: $rc"
+          rc=0
+          docker run --rm -v "$PWD:/src:ro" ghcr.io/google/osv-scanner:latest scan source -r /src --format json >"$out/osv.json" 2>"$out/osv.log" || rc=$?
+          echo "OSV process status: $rc"
+          status=0
+          python - "$out" <<'PY' || status=$?
+          import sys,json,pathlib,collections
+          p=pathlib.Path(sys.argv[1]); failed=False; findings={}
+          for name in ('semgrep','gitleaks','trivy','osv'):
+              try:
+                  d=json.loads((p/(name+'.json')).read_text())
+                  if name=='semgrep':
+                      rows=d['results']; errors=d.get('errors',[])
+                      counts=collections.Counter(x.get('extra',{}).get('severity','UNKNOWN') for x in rows)
+                      print(name,dict(counts),'scanner errors:',len(errors))
+                      failed |= bool(rows or errors)
+                      findings[name]={'results':[{'rule':x.get('check_id'),'path':x.get('path'),'line':x.get('start',{}).get('line'),'severity':x.get('extra',{}).get('severity')} for x in rows],'errors':[{'type':e.get('type'),'path':e.get('path'),'message':str(e.get('message',''))[:500]} for e in errors]}
+                  elif name=='gitleaks':
+                      if not isinstance(d,list): raise ValueError()
+                      print(name,'findings:',len(d)); failed |= bool(d)
+                      findings[name]=[{'rule':x.get('RuleID'),'path':x.get('File'),'line':x.get('StartLine'),'commit':x.get('Commit')} for x in d]
+                  elif name=='trivy':
+                      vulns=[v for r in (d['Results'] or []) for v in (r.get('Vulnerabilities') or [])]
+                      mis=[v for r in (d['Results'] or []) for v in (r.get('Misconfigurations') or [])]
+                      counts=collections.Counter(x.get('Severity','UNKNOWN') for x in vulns)
+                      mcounts=collections.Counter(x.get('Severity','UNKNOWN') for x in mis)
+                      print(name,dict(counts),'configuration findings:',dict(mcounts))
+                      failed |= bool(vulns or mis)
+                      findings[name]={'vulnerabilities':[{'package':v.get('PkgName'),'id':v.get('VulnerabilityID'),'severity':v.get('Severity'),'installed':v.get('InstalledVersion'),'fixed':v.get('FixedVersion')} for v in vulns],'configuration':[{'id':v.get('ID'),'severity':v.get('Severity'),'title':v.get('Title')} for v in mis]}
+                  else:
+                      rows=[{'package':x.get('package',{}).get('name'),'version':x.get('package',{}).get('version'),'id':v.get('id')} for r in d.get('results',[]) for x in r.get('packages',[]) for v in x.get('vulnerabilities',[])]
+                      if 'results' not in d: raise ValueError()
+                      print(name,'findings:',len(rows));failed |= bool(rows);findings[name]=rows
+              except Exception:
+                  print(name,'report unavailable or invalid');failed=True;findings[name]={'report_unavailable':True}
+          (p/'triage.json').write_text(json.dumps(findings))
+          sys.exit(int(failed))
+          PY
+          printf '%s\n' "$AUDIT_CERT" > "$out/cert.pem"
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$out/triage.json" -out "$out/triage.cms" "$out/cert.pem"
+          printf 'ENCRYPTED_COACH_STATIC_V1:'; base64 -w0 "$out/triage.cms"; echo
+          rm -rf "$out"
+          exit "$status"
+  isolated-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COACH_ISOLATED_AUDIT: "1"
+      DATABASE_URL: postgresql://coach_audit:coach_audit_only@coach-audit-db:5432/coach_audit?sslmode=disable
+      NEXTAUTH_URL: http://coach-audit-app:3000
+      NEXTAUTH_SECRET: synthetic-coach-audit-session-secret-not-production
+      GOOGLE_CLIENT_ID: synthetic-coach-client-only
+      GOOGLE_CLIENT_SECRET: synthetic-coach-secret-only
+      OPENAI_API_KEY: synthetic-coach-provider-only
+      OPENAI_BASE_URL: http://coach-audit-provider:8080/v1
+      STRIPE_SECRET_KEY: sk_test_synthetic_audit_only
+      STRIPE_WEBHOOK_SECRET: whsec_synthetic_audit_only
+      STRIPE_PRICE_ID: price_synthetic_audit_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Inventory application routes
+        run: git ls-files 'app/**/route.ts' 'app/**/page.tsx' 'tests/**' 'lib/**' | head -300
+      - name: Install committed dependencies
+        id: install
+        run: npm ci --ignore-scripts
+      - name: npm dependency audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/coach-npm"
+          mkdir -p "$out"
+          rc=0
+          npm audit --json > "$out/npm.json" 2>"$out/npm.log" || rc=$?
+          node -e 'const d=require(process.argv[1]); console.log("npm audit severity counts:",JSON.stringify(d.metadata?.vulnerabilities??{}));if(!d.metadata?.vulnerabilities)process.exit(1)' "$out/npm.json"
+          printf '%s\n' "$AUDIT_CERT" > "$out/cert.pem"
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$out/npm.json" -out "$out/npm.cms" "$out/cert.pem"
+          printf 'ENCRYPTED_COACH_NPM_V1:'; base64 -w0 "$out/npm.cms"; echo
+          rm -rf "$out"
+          exit "$rc"
+      - name: Generate Prisma client, run regression and type/lint checks
+        if: always() && steps.install.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm exec -- prisma generate
+          npm test
+          npm exec -- tsc --noEmit
+          npm run lint
+      - name: Build application with synthetic settings
+        if: always() && steps.install.outcome == 'success'
+        id: build
+        run: npm run build
+      - name: Start disposable app and database on egress-blocked network
+        if: always() && steps.build.outcome == 'success'
+        id: isolated
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull postgres:16-alpine
+          docker pull node:24-bookworm
+          docker pull ghcr.io/zaproxy/zaproxy:stable
+          docker network create --internal coach-audit-net
+          docker run -d --name coach-audit-db --network coach-audit-net -e POSTGRES_USER=coach_audit -e POSTGRES_PASSWORD=coach_audit_only -e POSTGRES_DB=coach_audit postgres:16-alpine >/dev/null
+          ready=0
+          for i in $(seq 1 60); do
+            # The temporary init server accepts Unix sockets before the final TCP server starts.
+            if docker exec -e PGPASSWORD=coach_audit_only coach-audit-db psql -h 127.0.0.1 -U coach_audit -d coach_audit -Atc 'SELECT 1' 2>/dev/null | grep -qx 1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1 || { echo 'Disposable PostgreSQL did not become ready over TCP'; exit 1; }
+          echo 'Disposable PostgreSQL TCP readiness confirmed'
+          env | grep -E '^(COACH_ISOLATED_AUDIT|DATABASE_URL|NEXTAUTH_URL|NEXTAUTH_SECRET|GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|OPENAI_API_KEY|OPENAI_BASE_URL|STRIPE_SECRET_KEY|STRIPE_WEBHOOK_SECRET|STRIPE_PRICE_ID)=' > "$RUNNER_TEMP/coach-audit.env"
+          docker run --rm --network coach-audit-net --env-file "$RUNNER_TEMP/coach-audit.env" -v "$PWD:/app" -w /app node:24-bookworm node node_modules/prisma/build/index.js db push >/dev/null
+          docker exec -i coach-audit-db psql -v ON_ERROR_STOP=1 -U coach_audit -d coach_audit <<'SQL'
+          INSERT INTO "User" ("id","email","name","loginCount") VALUES ('audit_unpaid','unpaid@example.invalid','Synthetic Unpaid',1),('audit_paid','paid@example.invalid','Synthetic Paid',9),('audit_active','active@example.invalid','Synthetic Active',3),('audit_expired','expired@example.invalid','Synthetic Expired',4),('audit_trial','trial@example.invalid','Synthetic Trial',5),('audit_trial_expired','trial-expired@example.invalid','Synthetic Expired Trial',6);
+          INSERT INTO "BetaUser" ("id","email") VALUES ('audit_beta','paid@example.invalid');
+          INSERT INTO "Subscription" ("id","userId","stripeSubscriptionId","status","currentPeriodEnd","trialEnd","updatedAt") VALUES
+            ('sub_audit_active','audit_active','synthetic_active','active',NOW()+INTERVAL '1 day',NULL,NOW()),
+            ('sub_audit_expired','audit_expired','synthetic_expired','active',NOW()-INTERVAL '1 day',NULL,NOW()),
+            ('sub_audit_trial','audit_trial','synthetic_trial','trialing',NOW()+INTERVAL '1 day',NOW()+INTERVAL '1 day',NOW()),
+            ('sub_audit_trial_expired','audit_trial_expired','synthetic_trial_expired','trialing',NOW()+INTERVAL '1 day',NOW()-INTERVAL '1 day',NOW());
+          SQL
+          mkdir -p "$RUNNER_TEMP/coach-witness"
+          chmod 777 "$RUNNER_TEMP/coach-witness"
+          docker run -d --name coach-audit-provider --network coach-audit-net -v "$PWD:/app:ro" -w /app node:24-bookworm node tests/audit-coach-provider.mjs >/dev/null
+          docker run -d --name coach-audit-app --network coach-audit-net --env-file "$RUNNER_TEMP/coach-audit.env" -e NODE_OPTIONS=--import=/app/tests/audit-coach-witness.mjs -v "$PWD:/app" -v "$RUNNER_TEMP/coach-witness:/audit-witness:rw" -w /app node:24-bookworm node node_modules/next/dist/bin/next start --hostname 0.0.0.0 >/dev/null
+          docker run --rm --network coach-audit-net node:24-bookworm node -e 'async function main(){for(let i=0;i<40;i++){try{if((await fetch("http://coach-audit-app:3000/signin")).status===200)return;}catch{} await new Promise(r=>setTimeout(r,1000));}process.exit(1)}main()'
+      - name: Run database-backed concurrency and billing-lock regression tests
+        if: always() && steps.isolated.outcome == 'success'
+        shell: bash
+        run: |
+          docker run --rm --network coach-audit-net --env-file "$RUNNER_TEMP/coach-audit.env" -e TEST_DATABASE_URL="$DATABASE_URL" -v "$PWD:/app" -w /app node:24-bookworm node node_modules/vitest/vitest.mjs run tests/rate-limit.postgres.test.ts
+      - name: Synthetic session, membership and billing boundary controls
+        if: always() && steps.isolated.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -i --network coach-audit-net --env-file "$RUNNER_TEMP/coach-audit.env" -v "$PWD:/app:ro" -w /app node:24-bookworm node <<'JS'
+          const {encode}=require('next-auth/jwt');
+          const Stripe=require('stripe');
+          const assert=require('node:assert/strict');
+          const base='http://coach-audit-app:3000';
+          let stage='start';
+          async function session(email){return 'next-auth.session-token='+await encode({secret:process.env.NEXTAUTH_SECRET,token:{email,name:'Synthetic Audit',sub:email},maxAge:3600});}
+          async function call(path,{cookie,method='GET',body,headers={}}={}){return fetch(base+path,{method,redirect:'manual',headers:{Origin:base,...(cookie?{Cookie:cookie}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{}),...headers},body});}
+          (async()=>{
+            try{
+              stage='security headers and nonce';
+              const signin=await call('/signin');
+              const csp=signin.headers.get('content-security-policy')||'';
+              const nonce=csp.match(/'nonce-([^']+)'/)?.[1];
+              assert.ok(nonce&&csp.includes("frame-ancestors 'none'")&&csp.includes("object-src 'none'"));
+              assert.equal(signin.headers.get('x-frame-options'),'DENY');
+              assert.equal(signin.headers.get('x-content-type-options'),'nosniff');
+              assert.equal(signin.headers.get('x-powered-by'),null);
+              const markup=await signin.text();
+              const scripts=[...markup.matchAll(/<script\b([^>]*)>/gi)];
+              assert.ok(scripts.length>0&&scripts.every(s=>s[1].includes('nonce="'+nonce+'"')));
+              const second=await call('/signin');
+              assert.ok(!second.headers.get('content-security-policy')?.includes("'nonce-"+nonce+"'"));
+              stage='anonymous controls';
+              assert.equal((await call('/api/me')).status,401);
+              for(const path of ['/api/coach','/api/stripe/checkout','/api/stripe/portal'])assert.equal((await call(path,{method:'POST',body:'{}'})).status,401);
+              stage='forged session';assert.equal((await call('/api/me',{cookie:'next-auth.session-token=invalid'})).status,401);
+              stage='synthetic sessions';const unpaid=await session('unpaid@example.invalid'),paid=await session('paid@example.invalid');
+              const u=await call('/api/me',{cookie:unpaid}),p=await call('/api/me',{cookie:paid});
+              assert.equal(u.status,200);assert.equal(p.status,200);
+              assert.equal((await u.json()).isBeta,false);assert.equal((await p.json()).isBeta,true);
+              stage='account isolation';
+              const other=await call('/api/me?email=paid%40example.invalid',{cookie:unpaid});
+              assert.equal(other.status,200);const own=await other.json();assert.equal(own.loginCount,1);assert.equal(own.isBeta,false);
+              stage='subscription expiry boundaries';
+              for(const [email,status] of [['active@example.invalid',400],['expired@example.invalid',403],['trial@example.invalid',400],['trial-expired@example.invalid',403]]){
+                const cookie=await session(email);
+                assert.equal((await call('/api/coach',{cookie,method:'POST',body:'null'})).status,status);
+              }
+              stage='paid feature enforcement';assert.equal((await call('/api/coach',{cookie:unpaid,method:'POST',body:'{}'})).status,403);
+              assert.equal((await call('/api/coach',{cookie:paid,method:'POST',body:'null'})).status,400);
+              stage='cross-origin paid and billing controls';
+              for(const path of ['/api/coach','/api/sheet','/api/stripe/checkout','/api/stripe/portal'])assert.equal((await call(path,{cookie:paid,method:'POST',body:'{}',headers:{Origin:'https://other.example'}})).status,403);
+              stage='synthetic provider valid plan';
+              const plan=await call('/api/coach',{cookie:paid,method:'POST',body:JSON.stringify({daysPerWeek:1,timePerDay:10,goals:'Synthetic timing'})});
+              assert.equal(plan.status,200);const result=await plan.json();assert.equal(result.plan.focusMetric,'Synthetic audit tempo');assert.equal(result.plan.dayByDay[0].blocks[0].minutes,10);
+              stage='signed webhook positive control';
+              const payload=JSON.stringify({id:'evt_synthetic_audit',type:'customer.subscription.updated',data:{object:{customer:'cus_nonexistent_synthetic'}}});
+              const signature=new Stripe(process.env.STRIPE_SECRET_KEY).webhooks.generateTestHeaderString({payload,secret:process.env.STRIPE_WEBHOOK_SECRET});
+              assert.equal((await call('/api/stripe/webhook',{method:'POST',body:payload,headers:{'stripe-signature':signature}})).status,200);
+              stage='webhook signature';assert.equal((await call('/api/stripe/webhook',{method:'POST',body:'{}'})).status,400);
+              assert.equal((await call('/api/stripe/webhook',{method:'POST',body:'{}',headers:{'stripe-signature':'invalid'}})).status,400);
+              console.log('Synthetic session, membership and billing controls passed');
+            }catch(e){console.log('Synthetic control failed at stage:',stage,'category:',e.name);process.exit(1)}
+          })();
+          JS
+      - name: Authenticated OWASP ZAP isolated read-route scan
+        if: always() && steps.isolated.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/coach-auth-zap"
+          mkdir -p "$out/auth" "$out/triage"
+          chmod 777 "$out/auth" "$out/triage"
+          node - "$out/auth" <<'JS'
+          const {encode}=require('next-auth/jwt');
+          const fs=require('node:fs');
+          const dir=process.argv[2];
+          (async()=>{for(const [name,email] of [['session.txt','paid@example.invalid'],['independent.txt','active@example.invalid']]){
+            const token=await encode({secret:process.env.NEXTAUTH_SECRET,token:{email,name:'Synthetic Audit',sub:email},maxAge:3600});
+            fs.writeFileSync(dir+'/'+name,'next-auth.session-token='+token,{mode:0o644});
+          }})().catch(()=>process.exit(1));
+          JS
+          rc=0
+          timeout 1000s docker run --rm --network coach-audit-net -v "$PWD/tests/audit-coach-zap.py:/audit/run.py:ro" -v "$out/auth:/audit-auth:ro" -v "$out/triage:/audit-triage:rw" -v "$RUNNER_TEMP/coach-witness:/audit-witness:ro" --entrypoint python3 ghcr.io/zaproxy/zaproxy:stable /audit/run.py || rc=$?
+          if [ -f "$out/triage/findings.json" ]; then
+            printf '%s\n' "$AUDIT_CERT" > "$out/cert.pem"
+            openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$out/triage/findings.json" -out "$out/findings.cms" "$out/cert.pem"
+            printf 'ENCRYPTED_COACH_AUTH_ZAP_V1:'; base64 -w0 "$out/findings.cms"; echo
+          fi
+          rm -rf "$out"
+          exit "$rc"
+      - name: OWASP ZAP isolated public-route scan
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker inspect -f '{{.State.Running}}' coach-audit-app 2>/dev/null)" = true || { echo 'Isolated application unavailable; DAST not executed'; exit 1; }
+          out="$RUNNER_TEMP/coach-zap"
+          mkdir -p "$out"; chmod 777 "$out"
+          rc=0
+          timeout 480s docker run --rm --network coach-audit-net -v "$out:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable zap-full-scan.py -t http://coach-audit-app:3000/signin -m 1 -T 5 -J zap.json -I >"$out/zap.log" 2>&1 || rc=$?
+          status=0
+          python - "$out" "$rc" <<'PY' || status=$?
+          import sys,json,collections,pathlib
+          p=pathlib.Path(sys.argv[1]); d=json.loads((p/'zap.json').read_text())
+          rows=[a for s in d['site'] for a in s.get('alerts',[])]
+          counts=collections.Counter(str(a.get('riskcode','unknown')) for a in rows)
+          print('ZAP risk counts:',dict(counts),'process status:',sys.argv[2])
+          (p/'triage.json').write_text(json.dumps([{'id':a.get('pluginid'),'alert':a.get('alert'),'risk':a.get('riskcode'),'instances':[{k:i.get(k) for k in ('uri','param','evidence')} for i in a.get('instances',[])]} for a in rows if str(a.get('riskcode')) in ('1','2','3')]))
+          sys.exit(int(sys.argv[2] not in ('0','1','2') or bool(counts.get('1') or counts.get('2') or counts.get('3'))))
+          PY
+          if [ -f "$out/triage.json" ]; then
+            printf '%s\n' "$AUDIT_CERT" > "$out/cert.pem"
+            openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$out/triage.json" -out "$out/triage.cms" "$out/cert.pem"
+            printf 'ENCRYPTED_COACH_ZAP_V1:'; base64 -w0 "$out/triage.cms"; echo
+          fi
+          rm -rf "$out"
+          exit "$status"
+      - name: Destroy disposable resources
+        if: always()
+        run: |
+          docker rm -f coach-audit-app coach-audit-db coach-audit-provider >/dev/null 2>&1 || true
+          docker network rm coach-audit-net >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/coach-audit.env"
+          rm -rf "$RUNNER_TEMP/coach-witness"

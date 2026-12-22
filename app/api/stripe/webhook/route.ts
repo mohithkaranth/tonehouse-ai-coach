@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readBoundedBody } from "@/lib/request-security";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
 import { getStripe } from "@/lib/stripe";
@@ -16,7 +17,9 @@ export async function POST(request: Request) {
 
   let event: Stripe.Event;
   try {
-    event = getStripe().webhooks.constructEvent(await request.text(), signature, webhookSecret);
+    const raw = await readBoundedBody(request, 1024 * 1024);
+    if (raw === null) return NextResponse.json({ error: "Invalid webhook payload." }, { status: 400 });
+    event = getStripe().webhooks.constructEvent(raw, signature, webhookSecret);
   } catch {
     return NextResponse.json({ error: "Invalid signature." }, { status: 400 });
   }

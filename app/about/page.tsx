@@ -92,7 +92,7 @@ export default function AboutPage() {
 
             <div>
               <a
-                href="https://www.google.com/maps/search/?api=1&query=35+Selegie+Rd+%2303-09+Singapore+188307"
+                href={"https://www.google.com/maps/search/?api=1&query=35+Selegie+Rd+%2303-09+Singapore+188307"}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200 transition hover:bg-zinc-800"
